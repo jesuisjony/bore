@@ -1,0 +1,4 @@
+{
+  "comment": "Manual year-start anchors only. This is not Aviv determination. Copy to aviv_anchors.json if a maintainer must label a confirmed month as Aviv for local experiments. Leave empty in production until the Aviv policy exists.",
+  "anchors": []
+}

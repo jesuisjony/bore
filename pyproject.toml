@@ -1,0 +1,20 @@
+[project]
+name = "bore"
+version = "1.0.0"
+description = "Biblical calendar reference implementation"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+bore-dev = "cli.__main__:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.setuptools.packages.find]
+include = ["calendar*", "cli*"]
