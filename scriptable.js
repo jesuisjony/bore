@@ -1,10 +1,12 @@
-// ============================================================================
-// CONFIGURATION
-// ============================================================================
+// Bore Scriptable widget — presentation consumer only.
+// Calendar rules live in the Bore domain, not here.
+
 const CONFIG = {
-  jsonUrl: "https://raw.githubusercontent.com/edyhvh/bore/main/6025.json",
-  sunsetHour: 18,
-  showBoreYear: true, // Cambia a false para ocultar el año sugerido
+  jsonUrl: "https://raw.githubusercontent.com/jhonnyisaacc/bore/main/data/output/calendar.json",
+  locale: "es",
+  latitude: null,
+  longitude: null,
+  timezone: null,
   colors: {
     background: "#fefefe",
     accentRed: "#d9534f",
@@ -18,218 +20,224 @@ const CONFIG = {
     monthYear: Font.systemFont(16),
     body: Font.systemFont(14),
     event: Font.boldSystemFont(14)
-  },
-  spacing: {
-    small: 4,
-    medium: 8
-  },
-  locale: "es-CO"
-};
-
-const DEFAULT_ENTRY = {
-  bore: "Unknown",
-  yehudim: "Unknown",
-  note: "",
-  moon: "",
-  aviv: "",
-  event: ""
-};
-
-// ============================================================================
-// DATA HELPERS
-// ============================================================================
-
-/**
- * Converts a Date object to ISO date string (yyyy-mm-dd) without UTC shifts
- */
-function toISODate(date) {
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-/**
- * Calculates the biblical day date (shifted after sunset)
- */
-function getBiblicalDate(civilDate, sunsetHour) {
-  const biblicalDate = new Date(civilDate);
-  if (biblicalDate.getHours() >= sunsetHour) {
-    console.log(`✅ Después de las ${sunsetHour}h, sumando +1 día SOLO para el lookup bore`);
-    biblicalDate.setDate(biblicalDate.getDate() + 1);
   }
-  return biblicalDate;
+};
+
+const RTL_LOCALES = ["he", "ar", "fa"];
+const SUPPORTED_LOCALES = ["es", "en", "he", "pt", "ar", "fa"];
+
+function toISODate(value) {
+  const year = value.getFullYear();
+  const month = String(value.getMonth() + 1).padStart(2, "0");
+  const day = String(value.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
 }
 
-/**
- * Parses bore date string into day, month, and year components
- */
-function parseBoreDate(boreString) {
-  const parts = (boreString || "").split(" ");
-  return {
-    day: parts[0] || "",
-    month: parts.slice(1, parts.length - 1).join(" "),
-    year: parts[parts.length - 1] || ""
-  };
+function addDays(value, amount) {
+  const next = new Date(value.getTime());
+  next.setDate(next.getDate() + amount);
+  return next;
 }
 
-/**
- * Fetches calendar data from JSON and finds entry for current date
- */
-async function getCalendarEntry(jsonUrl, lookupISO, fallbackISO) {
-  console.log(`🔍 Buscando fecha: ${lookupISO} (bore) y ${fallbackISO} (civil)`);
+function rad(value) {
+  return (value * Math.PI) / 180;
+}
 
+function localSunset(civilDate, latitude, longitude, timezoneOffsetHours) {
+  const start = new Date(civilDate.getFullYear(), 0, 0);
+  const n = Math.floor((civilDate - start) / 86400000);
+  const gamma = (2 * Math.PI / 365) * (n - 1);
+  const eqtime = 229.18 * (
+    0.000075
+    + 0.001868 * Math.cos(gamma)
+    - 0.032077 * Math.sin(gamma)
+    - 0.014615 * Math.cos(2 * gamma)
+    - 0.040849 * Math.sin(2 * gamma)
+  );
+  const decl =
+    0.006918
+    - 0.399912 * Math.cos(gamma)
+    + 0.070257 * Math.sin(gamma)
+    - 0.006758 * Math.cos(2 * gamma)
+    + 0.000907 * Math.sin(2 * gamma)
+    - 0.002697 * Math.cos(3 * gamma)
+    + 0.00148 * Math.sin(3 * gamma);
+  const cosHa =
+    Math.cos(rad(90.833)) / (Math.cos(rad(latitude)) * Math.cos(decl))
+    - Math.tan(rad(latitude)) * Math.tan(decl);
+  if (cosHa >= 1 || cosHa <= -1) {
+    return null;
+  }
+  const ha = (Math.acos(Math.min(1, Math.max(-1, cosHa))) * 180) / Math.PI;
+  const minutes = 720 - 4 * (longitude + ha) - eqtime + timezoneOffsetHours * 60;
+  const sunset = new Date(civilDate.getTime());
+  sunset.setHours(0, 0, 0, 0);
+  sunset.setMinutes(minutes);
+  return sunset;
+}
+
+async function resolveCoordinates() {
+  if (CONFIG.latitude != null && CONFIG.longitude != null) {
+    return { latitude: CONFIG.latitude, longitude: CONFIG.longitude };
+  }
   try {
-    const req = new Request(jsonUrl);
-    const jsonData = await req.loadJSON();
-    console.log(`✅ JSON descargado. Total de entradas: ${Object.keys(jsonData).length}`);
-
-    let entry = jsonData[lookupISO];
-    console.log(`🔍 Resultado para ${lookupISO}: ${entry ? 'ENCONTRADO' : 'NO ENCONTRADO'}`);
-
-    if (!entry) {
-      console.log("⚠️ No encontré entrada para el día bore. Probando con la fecha civil…");
-      entry = jsonData[fallbackISO];
-      console.log(`🔍 Resultado para ${fallbackISO}: ${entry ? 'ENCONTRADO' : 'NO ENCONTRADO'}`);
-    }
-
-    if (!entry) {
-      console.log("❌ No hay entrada ni para bore ni para civil. Usando valores por defecto.");
-      entry = DEFAULT_ENTRY;
-    } else {
-      console.log(`📅 Datos encontrados: bore="${entry.bore}", yehudim="${entry.yehudim}"`);
-    }
-
-    return entry;
-
+    Location.setAccuracyToKilometer();
+    const here = await Location.current();
+    return { latitude: here.latitude, longitude: here.longitude };
   } catch (error) {
-    console.log(`❌ Error obteniendo datos: ${error.message}`);
-    return DEFAULT_ENTRY;
+    console.log(`location unavailable: ${error}`);
+    return null;
   }
 }
 
-// ============================================================================
-// UI HELPERS
-// ============================================================================
+function lookupISODate(now, coordinates) {
+  if (!coordinates) {
+    return { iso: toISODate(now), sunsetResolved: false };
+  }
+  const offsetHours = -now.getTimezoneOffset() / 60;
+  const sunset = localSunset(now, coordinates.latitude, coordinates.longitude, offsetHours);
+  if (!sunset) {
+    return { iso: toISODate(now), sunsetResolved: false };
+  }
+  if (now >= sunset) {
+    return { iso: toISODate(addDays(now, 1)), sunsetResolved: true };
+  }
+  return { iso: toISODate(now), sunsetResolved: true };
+}
 
-/**
- * Creates a styled text element in the widget
- */
+function localeBundle(payload, locale) {
+  const chosen = SUPPORTED_LOCALES.includes(locale) ? locale : "en";
+  return payload.locales?.[chosen] || payload.locales?.en || {};
+}
+
+function t(bundle, section, key, fallback) {
+  return bundle?.[section]?.[key] || fallback || key;
+}
+
+function isRtl(locale) {
+  return RTL_LOCALES.includes(locale);
+}
+
+function formatMonth(bundle, biblical) {
+  if (!biblical || !biblical.month_id) {
+    if (biblical?.year_start_status === "unresolved") {
+      return t(bundle, "ui", "year_start_unresolved", "Year start unresolved");
+    }
+    return t(bundle, "ui", "month_pending", "Month pending");
+  }
+  return t(bundle, "months", biblical.month_id, biblical.month_id);
+}
+
+function formatEvents(bundle, entry) {
+  const ids = entry?.events || [];
+  return ids
+    .filter((eventId) => eventId !== "rosh_hodesh" || ids.length === 1)
+    .map((eventId) => t(bundle, "events", eventId, eventId));
+}
+
+async function loadCalendar(url) {
+  const request = new Request(url);
+  return request.loadJSON();
+}
+
 function addStyledText(widget, text, options = {}) {
   const {
     font = CONFIG.fonts.body,
     color = CONFIG.colors.lightGray,
-    align = "center"
+    rtl = false
   } = options;
-  
   const textElement = widget.addText(text);
   textElement.font = font;
   textElement.textColor = color;
-  
-  if (align === "center") {
+  if (rtl) {
+    textElement.rightAlignText();
+  } else {
     textElement.centerAlignText();
   }
-  
   return textElement;
 }
 
-/**
- * Creates the main widget UI
- */
-function buildWidget(entry, civilDate) {
+function buildWidget(entry, civilDate, locale, bundle, sunsetResolved) {
   const widget = new ListWidget();
   widget.setPadding(12, 12, 12, 12);
   widget.backgroundColor = new Color(CONFIG.colors.background);
-  
-  // Parse bore date
-  const boreDate = parseBoreDate(entry.bore);
-  
-  // Main day (big & bold)
-  addStyledText(widget, boreDate.day, {
+  const rtl = isRtl(locale);
+  const biblical = entry?.biblical || {};
+  const dayLabel = biblical.day != null ? String(biblical.day) : "—";
+
+  addStyledText(widget, dayLabel, {
     font: CONFIG.fonts.day,
-    color: CONFIG.colors.black
+    color: CONFIG.colors.black,
+    rtl
   });
-  
-  // Month and year (conditionally show year based on config)
-  const monthYearText = CONFIG.showBoreYear ? `${boreDate.month} ${boreDate.year}` : boreDate.month;
-  addStyledText(widget, monthYearText, {
+  addStyledText(widget, formatMonth(bundle, biblical), {
     font: CONFIG.fonts.monthYear,
-    color: CONFIG.colors.gray
+    color: CONFIG.colors.gray,
+    rtl
   });
-  
-  widget.addSpacer(CONFIG.spacing.medium);
-  
-  // Gregorian date
-  const gregorian = civilDate.toLocaleDateString(CONFIG.locale, {
+
+  widget.addSpacer(8);
+
+  const gregorian = civilDate.toLocaleDateString(locale, {
     weekday: "short",
     day: "numeric",
     month: "short",
     year: "numeric"
   });
-  addStyledText(widget, gregorian);
-  
-  // Hebrew date (yehudim) - Rabbinic calendar
-  if (entry.yehudim) {
-    addStyledText(widget, entry.yehudim);
+  addStyledText(widget, gregorian, { rtl });
+
+  if (entry?.rabbinic) {
+    const rabbinicMonth = t(bundle, "rabbinic_months", entry.rabbinic.month_id, entry.rabbinic.month_id);
+    const rabbinicLabel = t(bundle, "ui", "rabbinic", "Rabbinic");
+    addStyledText(
+      widget,
+      `${rabbinicLabel}: ${entry.rabbinic.day} ${rabbinicMonth} ${entry.rabbinic.year}`,
+      { rtl }
+    );
   }
-  
-  widget.addSpacer(CONFIG.spacing.small);
-  
-  // Optional note
-  if (entry.note) {
-    addStyledText(widget, entry.note, {
-      color: CONFIG.colors.darkGray
-    });
-  }
-  
-  // Optional event (highlighted)
-  if (entry.event) {
-    addStyledText(widget, entry.event, {
+
+  widget.addSpacer(4);
+
+  const events = formatEvents(bundle, entry);
+  if (events.length) {
+    addStyledText(widget, events.join(" · "), {
       font: CONFIG.fonts.event,
-      color: new Color(CONFIG.colors.accentRed)
+      color: new Color(CONFIG.colors.accentRed),
+      rtl
     });
   }
-  
+
+  if (!sunsetResolved) {
+    addStyledText(widget, t(bundle, "ui", "location_required", "Location required for local sunset"), {
+      color: CONFIG.colors.darkGray,
+      rtl
+    });
+  }
+
   return widget;
 }
 
-// ============================================================================
-// MAIN EXECUTION
-// ============================================================================
-
 async function main() {
-  // Calculate dates
+  const locale = SUPPORTED_LOCALES.includes(CONFIG.locale) ? CONFIG.locale : "en";
   const now = new Date();
-  const civilNow = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    now.getHours(),
-    now.getMinutes(),
-    now.getSeconds()
-  );
-  
-  const boreNow = getBiblicalDate(civilNow, CONFIG.sunsetHour);
-  const civilISO = toISODate(civilNow);
-  const lookupISO = toISODate(boreNow);
-  
-  console.log(`📌 Fecha civil (gregoriano): ${civilISO}`);
-  console.log(`📌 Fecha usada para lookup JSON (bore): ${lookupISO}`);
-  
-  // Fetch calendar entry
-  const entry = await getCalendarEntry(CONFIG.jsonUrl, lookupISO, civilISO);
-  
-  // Build and display widget
-  const widget = buildWidget(entry, civilNow);
-  
+  const coordinates = await resolveCoordinates();
+  const lookup = lookupISODate(now, coordinates);
+  let payload = {};
+  let entry = null;
+  try {
+    payload = await loadCalendar(CONFIG.jsonUrl);
+    entry = payload.days?.[lookup.iso] || payload.days?.[toISODate(now)] || null;
+  } catch (error) {
+    console.log(`calendar fetch failed: ${error}`);
+  }
+  const bundle = localeBundle(payload, locale);
+  const widget = buildWidget(entry, now, locale, bundle, lookup.sunsetResolved);
   if (config.runsInWidget) {
     Script.setWidget(widget);
   } else {
     widget.presentMedium();
   }
-  
   Script.complete();
 }
 
-// Run main function
 main();
